@@ -89,6 +89,29 @@
             <p id="error-text"></p>
         </div>
 
+        <!-- Cost Confirmation Modal -->
+        <div id="cost-modal" class="modal hidden">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3>⚠️ Video Transcription Required</h3>
+                </div>
+                <div class="modal-body">
+                    <p>This video doesn't have captions available. We can transcribe it using AI video processing, but this will cost money.</p>
+                    <div class="cost-details">
+                        <p><strong>Video:</strong> <span id="modal-title"></span></p>
+                        <p><strong>Duration:</strong> <span id="modal-duration"></span> minutes</p>
+                        <p><strong>Model:</strong> <span id="modal-model">Gemini 2.5 Flash</span></p>
+                        <p class="cost-estimate"><strong>Estimated cost:</strong> $<span id="modal-cost"></span></p>
+                    </div>
+                    <p>This cost covers AI processing of the video to generate a transcript. The transcript will be cached for future use.</p>
+                </div>
+                <div class="modal-footer">
+                    <button id="modal-cancel" class="modal-btn cancel-btn">Cancel</button>
+                    <button id="modal-confirm" class="modal-btn confirm-btn">Proceed ($<span id="modal-cost-btn"></span>)</button>
+                </div>
+            </div>
+        </div>
+
         <footer>
             <p>made with love + hate by <a href="https://jasmi.news" target="_blank">jasmine sun</a> + claude code</p>
         </footer>
@@ -108,6 +131,16 @@
         const errorText = document.getElementById('error-text');
 
         let currentJobId = null;
+        let pendingVideoInfo = null;
+
+        // Modal elements
+        const costModal = document.getElementById('cost-modal');
+        const modalTitle = document.getElementById('modal-title');
+        const modalDuration = document.getElementById('modal-duration');
+        const modalCost = document.getElementById('modal-cost');
+        const modalCostBtn = document.getElementById('modal-cost-btn');
+        const modalCancel = document.getElementById('modal-cancel');
+        const modalConfirm = document.getElementById('modal-confirm');
 
         // Check for URL parameter and auto-submit
         const params = new URLSearchParams(window.location.search);
@@ -124,6 +157,64 @@
             if (!url) return;
 
             // Reset UI
+            resultContainer.classList.add('hidden');
+            errorContainer.classList.add('hidden');
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Checking...';
+
+            try {
+                // First, check video status
+                const checkResponse = await fetch('/check-video', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url })
+                });
+
+                const checkData = await checkResponse.json();
+
+                if (checkData.error) {
+                    throw new Error(checkData.error);
+                }
+
+                // If cached or has captions, proceed directly
+                if (checkData.cached || checkData.has_captions) {
+                    startTranscription(url, false);
+                } else {
+                    // No captions - show cost modal
+                    pendingVideoInfo = checkData;
+                    showCostModal(checkData);
+                }
+            } catch (error) {
+                showError(error.message);
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'Textify';
+            }
+        });
+
+        function showCostModal(data) {
+            modalTitle.textContent = data.title;
+            modalDuration.textContent = data.cost_estimate.duration_minutes;
+            modalCost.textContent = data.cost_estimate.total_cost.toFixed(4);
+            modalCostBtn.textContent = data.cost_estimate.total_cost.toFixed(4);
+            costModal.classList.remove('hidden');
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Textify';
+        }
+
+        modalCancel.addEventListener('click', () => {
+            costModal.classList.add('hidden');
+            pendingVideoInfo = null;
+        });
+
+        modalConfirm.addEventListener('click', () => {
+            costModal.classList.add('hidden');
+            if (pendingVideoInfo) {
+                startTranscription(urlInput.value.trim(), true);
+                pendingVideoInfo = null;
+            }
+        });
+
+        async function startTranscription(url, useVideoTranscription) {
             progressContainer.classList.remove('hidden');
             resultContainer.classList.add('hidden');
             errorContainer.classList.add('hidden');
@@ -136,7 +227,11 @@
                 const response = await fetch('/transcribe', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url })
+                    body: JSON.stringify({
+                        url,
+                        use_video_transcription: useVideoTranscription,
+                        video_model: 'gemini-2.5-flash'
+                    })
                 });
 
                 const data = await response.json();
@@ -150,7 +245,7 @@
             } catch (error) {
                 showError(error.message);
             }
-        });
+        }
 
         async function pollStatus() {
             try {
@@ -166,6 +261,7 @@
                     'Starting...': 10,
                     'Getting video info...': 20,
                     'Extracting transcript...': 40,
+                    'Transcribing video with Gemini (this may take a few minutes)...': 40,
                     'Cleaning transcript with Gemini...': 60,
                     'Generating takeaways...': 80,
                     'Loaded from cache': 100

@@ -13,8 +13,10 @@ import tempfile
 import urllib.request
 import json
 from pathlib import Path
+from typing import Optional
 
 from google import genai
+from google.genai import types
 from youtube_transcript_api import YouTubeTranscriptApi
 
 
@@ -44,6 +46,152 @@ def get_video_info(url: str) -> dict:
             return {"title": data.get("title", "Unknown Title"), "id": video_id}
     except Exception as e:
         raise Exception(f"Failed to get video info: {e}")
+
+
+def get_video_duration(url: str) -> int:
+    """Get video duration in seconds using yt-dlp."""
+    result = subprocess.run(
+        [
+            "yt-dlp",
+            "--print", "duration",
+            "--skip-download",
+            url,
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+    if result.returncode != 0:
+        raise Exception(f"Failed to get video duration: {result.stderr}")
+
+    try:
+        duration = int(float(result.stdout.strip()))
+        return duration
+    except ValueError:
+        raise Exception(f"Invalid duration format: {result.stdout}")
+
+
+def estimate_transcription_cost(duration_seconds: int, model: str = "gemini-2.5-flash") -> dict:
+    """
+    Estimate cost for video transcription using Gemini.
+
+    Args:
+        duration_seconds: Video duration in seconds
+        model: Gemini model to use
+
+    Returns:
+        dict with cost breakdown
+    """
+    # Video is processed at 258 tokens per second
+    TOKENS_PER_SECOND = 258
+
+    # Model pricing per 1M tokens (input, output)
+    MODEL_PRICING = {
+        "gemini-2.5-flash": (0.30, 1.20),
+        "gemini-2.5-flash-lite": (0.10, 0.40),
+        "gemini-2.5-pro": (1.25, 5.00),
+    }
+
+    if model not in MODEL_PRICING:
+        model = "gemini-2.5-flash"
+
+    input_price, output_price = MODEL_PRICING[model]
+
+    # Calculate input tokens (video processing)
+    input_tokens = duration_seconds * TOKENS_PER_SECOND
+    input_cost = (input_tokens / 1_000_000) * input_price
+
+    # Estimate output tokens (transcript is roughly 150 words per minute, ~200 tokens per minute)
+    duration_minutes = duration_seconds / 60
+    estimated_output_tokens = duration_minutes * 200
+    output_cost = (estimated_output_tokens / 1_000_000) * output_price
+
+    total_cost = input_cost + output_cost
+
+    return {
+        "duration_seconds": duration_seconds,
+        "duration_minutes": round(duration_minutes, 1),
+        "model": model,
+        "input_tokens": input_tokens,
+        "output_tokens": int(estimated_output_tokens),
+        "input_cost": round(input_cost, 4),
+        "output_cost": round(output_cost, 4),
+        "total_cost": round(total_cost, 4),
+    }
+
+
+def transcribe_video_with_gemini(url: str, video_id: str, api_key: str, model: str = "gemini-2.5-flash") -> str:
+    """
+    Transcribe video using Gemini's video understanding capabilities.
+
+    Args:
+        url: YouTube video URL
+        video_id: YouTube video ID
+        api_key: Google AI API key
+        model: Gemini model to use
+
+    Returns:
+        Transcript text
+    """
+    client = genai.Client(api_key=api_key)
+
+    # Construct YouTube URL
+    youtube_url = f"https://www.youtube.com/watch?v={video_id}"
+
+    prompt = """Please provide a complete, accurate transcript of this video.
+
+Requirements:
+- Include all spoken content
+- Use proper punctuation and capitalization
+- For videos with multiple speakers, identify speakers and format as:
+  **Speaker Name:** [their content]
+- Add timestamp markers at natural breaks using [MM:SS] format
+- Remove filler words (um, uh, like when excessive)
+- Ensure sentences are grammatical
+- Preserve the original meaning and substance
+
+Return ONLY the transcript text, starting immediately with the content."""
+
+    try:
+        response = client.models.generate_content(
+            model=model,
+            contents=[
+                types.Part.from_uri(
+                    file_uri=youtube_url,
+                    mime_type="video/mp4",
+                ),
+                prompt,
+            ],
+        )
+
+        return response.text
+    except Exception as e:
+        raise Exception(f"Failed to transcribe video with Gemini: {e}")
+
+
+def check_captions_available(url: str) -> bool:
+    """Check if video has captions available."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        result = subprocess.run(
+            [
+                "yt-dlp",
+                "--write-auto-sub",
+                "--sub-lang", "en",
+                "--skip-download",
+                "--sub-format", "vtt",
+                "-o", f"{tmpdir}/%(id)s.%(ext)s",
+                url,
+            ],
+            capture_output=True,
+            text=True,
+        )
+
+        if result.returncode != 0:
+            return False
+
+        # Check if subtitle files were created
+        vtt_files = list(Path(tmpdir).glob("*.vtt"))
+        return len(vtt_files) > 0
 
 
 def extract_transcript(url: str) -> str:
@@ -175,7 +323,7 @@ def sanitize_filename(title: str) -> str:
     return safe[:100]  # Limit length
 
 
-def process_video(url: str, api_key: str, progress_callback=None) -> dict:
+def process_video(url: str, api_key: str, progress_callback=None, use_video_transcription: bool = False, video_model: str = "gemini-2.5-flash") -> dict:
     """
     Process a YouTube video and return the cleaned transcript with takeaways.
 
@@ -183,6 +331,8 @@ def process_video(url: str, api_key: str, progress_callback=None) -> dict:
         url: YouTube video URL
         api_key: Google AI API key
         progress_callback: Optional callback function for progress updates
+        use_video_transcription: If True, use Gemini video transcription instead of captions
+        video_model: Gemini model to use for video transcription
 
     Returns:
         dict with keys: title, url, takeaways, transcript, markdown, filename
@@ -194,8 +344,12 @@ def process_video(url: str, api_key: str, progress_callback=None) -> dict:
     update_progress("Getting video info...")
     info = get_video_info(url)
 
-    update_progress("Extracting transcript...")
-    raw_transcript = extract_transcript(url)
+    if use_video_transcription:
+        update_progress("Transcribing video with Gemini (this may take a few minutes)...")
+        raw_transcript = transcribe_video_with_gemini(url, info["id"], api_key, video_model)
+    else:
+        update_progress("Extracting transcript...")
+        raw_transcript = extract_transcript(url)
 
     update_progress("Cleaning transcript with Gemini...")
     transcript = clean_transcript_with_gemini(raw_transcript, info["title"], api_key)

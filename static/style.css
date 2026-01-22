@@ -814,6 +814,116 @@ footer a {
     background: linear-gradient(to right, #d8e8f8 0%, #b8c8e0 50%, #d8e8f8 100%);
 }
 
+/* Cost Confirmation Modal */
+.modal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.5);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2000;
+}
+
+.modal-content {
+    background: #f0f0f0;
+    border: 3px solid;
+    border-color: #dfdfdf #404040 #404040 #dfdfdf;
+    box-shadow: 0 0 20px rgba(0,0,0,0.5);
+    max-width: 500px;
+    width: 90%;
+}
+
+.modal-header {
+    background: linear-gradient(to bottom, #0a246a 0%, #0a246a 3%, #a6caf0 4%, #a6caf0 5%, #6f9cd1 6%, #3a6eb5 50%, #3a6eb5 95%, #2a4f91 100%);
+    padding: 6px 10px;
+    border-bottom: 1px solid #0a246a;
+}
+
+.modal-header h3 {
+    font-size: 13px;
+    font-weight: bold;
+    color: #fff;
+    text-shadow: 1px 1px 2px rgba(0,0,0,0.5);
+    margin: 0;
+}
+
+.modal-body {
+    padding: 16px;
+    background: #fff;
+}
+
+.modal-body p {
+    margin-bottom: 12px;
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+.cost-details {
+    background: #f8f8f8;
+    border: 1px solid #ccc;
+    padding: 12px;
+    margin: 12px 0;
+    border-radius: 3px;
+}
+
+.cost-details p {
+    margin-bottom: 6px;
+    font-size: 11px;
+}
+
+.cost-details p:last-child {
+    margin-bottom: 0;
+}
+
+.cost-estimate {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #ddd;
+    font-size: 12px !important;
+    color: #c00;
+}
+
+.modal-footer {
+    background: #f0f0f0;
+    padding: 10px 16px;
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    border-top: 1px solid #ccc;
+}
+
+.modal-btn {
+    padding: 5px 16px;
+    font-size: 11px;
+    font-family: Tahoma, sans-serif;
+    border: 1px solid #7f9db9;
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.cancel-btn {
+    background: linear-gradient(to bottom, #fff 0%, #e3e9f3 45%, #c9d4e2 50%, #d8e0ec 100%);
+    color: #000;
+}
+
+.cancel-btn:hover {
+    background: linear-gradient(to bottom, #fff 0%, #e8f0fb 45%, #c4d5ea 50%, #d4e4f5 100%);
+}
+
+.confirm-btn {
+    background: linear-gradient(to bottom, #c0ffc0 0%, #a0e8a0 45%, #80d480 50%, #90e090 100%);
+    color: #000;
+    font-weight: bold;
+}
+
+.confirm-btn:hover {
+    background: linear-gradient(to bottom, #d0ffd0 0%, #b0f8b0 45%, #90e490 50%, #a0f0a0 100%);
+}
+
 @media (max-width: 600px) {
     body {
         padding: 10px;
@@ -854,5 +964,17 @@ footer a {
     .save-menu {
         left: 0;
         right: 0;
+    }
+
+    .modal-content {
+        width: 95%;
+    }
+
+    .modal-footer {
+        flex-direction: column;
+    }
+
+    .modal-btn {
+        width: 100%;
     }
 }
