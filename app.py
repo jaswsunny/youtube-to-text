@@ -11,7 +11,14 @@ import uuid
 from pathlib import Path
 from flask import Flask, render_template, request, jsonify, Response
 
-from clean_podcast import process_video, extract_video_id
+from clean_podcast import (
+    process_video,
+    extract_video_id,
+    check_captions_available,
+    get_video_duration,
+    estimate_transcription_cost,
+    get_video_info,
+)
 
 app = Flask(__name__)
 
@@ -46,11 +53,64 @@ def index():
     return render_template("index.html")
 
 
+@app.route("/check-video", methods=["POST"])
+def check_video():
+    """Check if video has captions and estimate transcription cost if needed."""
+    data = request.get_json()
+    url = data.get("url", "").strip()
+
+    if not url:
+        return jsonify({"error": "URL is required"}), 400
+
+    try:
+        # Extract video ID and check cache
+        video_id = extract_video_id(url)
+
+        # Check if we have a cached result
+        if video_id in transcript_cache:
+            return jsonify({
+                "cached": True,
+                "video_id": video_id,
+            })
+
+        # Get video info
+        info = get_video_info(url)
+
+        # Check if captions are available
+        has_captions = check_captions_available(url)
+
+        if has_captions:
+            return jsonify({
+                "cached": False,
+                "video_id": video_id,
+                "title": info["title"],
+                "has_captions": True,
+                "cost_estimate": None,
+            })
+
+        # No captions - get duration and estimate cost
+        duration = get_video_duration(url)
+        cost_estimate = estimate_transcription_cost(duration, "gemini-2.5-flash")
+
+        return jsonify({
+            "cached": False,
+            "video_id": video_id,
+            "title": info["title"],
+            "has_captions": False,
+            "cost_estimate": cost_estimate,
+        })
+
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
 @app.route("/transcribe", methods=["POST"])
 def transcribe():
     """Start a transcription job."""
     data = request.get_json()
     url = data.get("url", "").strip()
+    use_video_transcription = data.get("use_video_transcription", False)
+    video_model = data.get("video_model", "gemini-2.5-flash")
 
     if not url:
         return jsonify({"error": "URL is required"}), 400
@@ -92,7 +152,13 @@ def transcribe():
             def progress_callback(message):
                 jobs[job_id]["progress"] = message
 
-            result = process_video(url, api_key, progress_callback)
+            result = process_video(
+                url,
+                api_key,
+                progress_callback,
+                use_video_transcription=use_video_transcription,
+                video_model=video_model
+            )
             jobs[job_id]["status"] = "completed"
             jobs[job_id]["result"] = result
             # Cache the result and save to disk
